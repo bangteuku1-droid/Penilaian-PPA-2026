@@ -1,0 +1,6 @@
+{
+  "name": "Rekap Nilai SD 5 Mapel (PPA 2025)",
+  "description": "Aplikasi pengelolaan nilai berbasis Tujuan Pembelajaran (TP), simulasi penyesuaian skor per mapel, dan generator deskripsi rapor otomatis sesuai PPA 2025 Kemendikdasmen untuk guru kelas SD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
