@@ -1,10 +1,14 @@
-import { Printer } from 'lucide-react';
+import { LogIn, LogOut, Printer, User } from 'lucide-react';
 import type { MainTab } from '../types/assessment';
 
 interface TopBarProps {
   activeTab: MainTab;
   onSelectTab: (tab: MainTab) => void;
   onOpenPrintExport: () => void;
+  userEmail: string | null;
+  authBusy: boolean;
+  onSignIn: () => void;
+  onSignOut: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: MainTab; label: string }> = [
@@ -15,10 +19,18 @@ const NAV_ITEMS: Array<{ id: MainTab; label: string }> = [
   { id: 'pengaturan', label: 'Pengaturan' },
 ];
 
-export function TopBar({ activeTab, onSelectTab, onOpenPrintExport }: TopBarProps) {
+export function TopBar({
+  activeTab,
+  onSelectTab,
+  onOpenPrintExport,
+  userEmail,
+  authBusy,
+  onSignIn,
+  onSignOut,
+}: TopBarProps) {
   return (
     <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-8 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-6 px-4 py-3 sm:px-6">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
@@ -58,8 +70,34 @@ export function TopBar({ activeTab, onSelectTab, onOpenPrintExport }: TopBarProp
           })}
         </nav>
 
-        {/* Zone 3: Single primary action button */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: Teacher Account + Primary Print/Export */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          {userEmail ? (
+            <div className="hidden sm:inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700">
+              <User className="h-3.5 w-3.5 text-sky-700 shrink-0" aria-hidden="true" />
+              <span className="max-w-[140px] truncate font-medium">{userEmail}</span>
+              <button
+                type="button"
+                onClick={onSignOut}
+                title="Keluar akun guru"
+                className="cursor-pointer inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+              >
+                <LogOut className="h-3 w-3" aria-hidden="true" />
+                <span>Keluar</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={onSignIn}
+              className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors"
+            >
+              <LogIn className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
+              <span>{authBusy ? 'Memproses...' : 'Masuk Akun Guru'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenPrintExport}

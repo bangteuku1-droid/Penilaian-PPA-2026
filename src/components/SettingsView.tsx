@@ -1,11 +1,15 @@
 import { useRef, useState } from 'react';
-import { Download, RotateCcw, Save, Upload } from 'lucide-react';
+import { Download, LogIn, LogOut, RotateCcw, Save, Upload } from 'lucide-react';
 import { GRADE_LEVEL_PRESETS } from '../data/gradePresets';
 import type { AppState, GradeLevelKey, SchoolSettings } from '../types/assessment';
 
 interface SettingsViewProps {
   settings: SchoolSettings;
   state: AppState;
+  userEmail: string | null;
+  authBusy: boolean;
+  onSignIn: () => void;
+  onSignOut: () => void;
   onUpdateSettings: (patch: Partial<SchoolSettings>) => void;
   onSelectClass: (gradeLevel: GradeLevelKey) => void;
   onRequestApplyGradePreset: (gradeLevel: GradeLevelKey, withSampleScores: boolean) => void;
@@ -18,6 +22,10 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   state,
+  userEmail,
+  authBusy,
+  onSignIn,
+  onSignOut,
   onUpdateSettings,
   onSelectClass,
   onRequestApplyGradePreset,
@@ -295,22 +303,45 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Storage, Backup & Reset */}
+      {/* Storage, Cloud Account, Backup & Reset */}
       <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <h3 className="text-sm font-semibold text-slate-900">
-            3. Penyimpanan Lokal, Cadangan & Reset Data Contoh
+            3. Akun Guru, Penyimpanan Data, Cadangan & Reset
           </h3>
           <span className="text-xs text-slate-500">
-            Terakhir disimpan otomatis: {formattedUpdated}
+            Terakhir disimpan: {formattedUpdated}
           </span>
         </div>
 
         <p className="text-xs leading-relaxed text-slate-600">
-          Seluruh nilai, deskripsi rapor, dan konfigurasi tersimpan otomatis di peramban (<span className="font-mono-tabular">localStorage</span>). Gunakan ekspor cadangan JSON untuk memindahkan data antar perangkat atau persiapan sinkronisasi database.
+          {userEmail
+            ? `Anda masuk sebagai ${userEmail}. Seluruh data siswa, mata pelajaran, nilai, deskripsi rapor, dan catatan kelas tersimpan otomatis ke database akun Anda serta dicadangkan di peramban.`
+            : 'Masuk dengan akun Google untuk menyimpan seluruh data siswa, nilai, dan deskripsi rapor secara permanen di database lintas perangkat, atau gunakan cadangan file JSON.'}
         </p>
 
         <div className="flex flex-wrap items-center gap-3 pt-1">
+          {userEmail ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
+            >
+              <LogOut className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <span>Keluar ({userEmail})</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={onSignIn}
+              className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-sky-200 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-50 transition-colors"
+            >
+              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{authBusy ? 'Menghubungkan...' : 'Masuk Akun Google'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -361,7 +392,9 @@ export function SettingsView({
 
         {savedNotice && (
           <div className="text-xs font-medium text-emerald-700">
-            Data berhasil disimpan ke penyimpanan peramban.
+            {userEmail
+              ? 'Data berhasil disimpan ke database akun Anda dan peramban.'
+              : 'Data berhasil disimpan ke penyimpanan peramban.'}
           </div>
         )}
         {restoreFeedback && (

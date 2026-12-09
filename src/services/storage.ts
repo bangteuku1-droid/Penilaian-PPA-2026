@@ -3,6 +3,7 @@ import {
   createDefaultClassWorkspace,
 } from '../data/defaultData';
 import { inferGradeLevelFromClassPhase } from '../data/gradePresets';
+import { authFetch } from '../lib/firebase';
 import type {
   AppState,
   AssessmentRepository,
@@ -21,7 +22,7 @@ const ALL_GRADES: GradeLevelKey[] = [
   'kelas_6',
 ];
 
-function normalizeLoadedState(parsed: Partial<AppState>): AppState | null {
+export function normalizeLoadedState(parsed: Partial<AppState>): AppState | null {
   if (
     !parsed ||
     !parsed.settings ||
@@ -64,8 +65,25 @@ function normalizeLoadedState(parsed: Partial<AppState>): AppState | null {
   for (const key of ALL_GRADES) {
     const existingClass = parsed.classes?.[key];
     if (existingClass && Array.isArray(existingClass.subjects) && Array.isArray(existingClass.students)) {
+      const classAdjustments = { ...existingClass.adjustments };
+      for (const subj of existingClass.subjects) {
+        const adj = classAdjustments[subj.id];
+        if (adj) {
+          classAdjustments[subj.id] = {
+            ...adj,
+            sasFloorEnabled: adj.sasFloorEnabled ?? false,
+            sasMinFloor: adj.sasMinFloor ?? 65,
+            sasKatrolMode:
+              adj.sasKatrolMode ?? (adj.sasFloorEnabled ? 'scale_floor' : 'off'),
+            sasTargetMax: adj.sasTargetMax ?? 96,
+            sasScaleFactor: adj.sasScaleFactor ?? 1.45,
+            sasTpBlendWeight: adj.sasTpBlendWeight ?? 65,
+          };
+        }
+      }
       classes[key] = {
         ...existingClass,
+        adjustments: classAdjustments,
         markdownNotes: existingClass.markdownNotes ?? '',
       };
     } else if (key === gradeLevel) {
@@ -97,11 +115,6 @@ function normalizeLoadedState(parsed: Partial<AppState>): AppState | null {
   };
 }
 
-/**
- * Implementasi repositori berbasis localStorage.
- * Antarmuka AssessmentRepository dibuat seragam agar mudah diganti dengan
- * implementasi SupabaseRepository pada tahap integrasi database berikutnya.
- */
 export class LocalStorageAssessmentRepository implements AssessmentRepository {
   load(): AppState {
     try {
@@ -144,6 +157,40 @@ export class LocalStorageAssessmentRepository implements AssessmentRepository {
 }
 
 export const assessmentRepository = new LocalStorageAssessmentRepository();
+
+export async function loadWorkspaceFromCloud(): Promise<{
+  exists: boolean;
+  state: AppState | null;
+}> {
+  const res = await authFetch('/api/workspace', { method: 'GET' });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(errBody?.error || 'Gagal memuat data dari server.');
+  }
+  const data = (await res.json()) as {
+    exists: boolean;
+    state: Partial<AppState> | null;
+  };
+  if (!data.exists || !data.state) {
+    return { exists: false, state: null };
+  }
+  const normalized = normalizeLoadedState(data.state);
+  return { exists: Boolean(normalized), state: normalized };
+}
+
+export async function saveWorkspaceToCloud(
+  state: AppState
+): Promise<{ updatedAt: string }> {
+  const res = await authFetch('/api/workspace', {
+    method: 'PUT',
+    body: JSON.stringify({ state }),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(errBody?.error || 'Gagal menyimpan data ke server.');
+  }
+  return (await res.json()) as { ok: boolean; updatedAt: string };
+}
 
 export function downloadJsonBackup(state: AppState): void {
   const blob = new Blob([JSON.stringify(state, null, 2)], {

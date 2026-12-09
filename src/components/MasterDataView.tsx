@@ -4,7 +4,6 @@ import {
   GraduationCap,
   Plus,
   Trash2,
-  Upload,
   Users,
 } from 'lucide-react';
 import {
@@ -18,6 +17,7 @@ import type {
   Student,
   Subject,
 } from '../types/assessment';
+import { StudentImportPanel } from './StudentImportPanel';
 
 interface MasterDataViewProps {
   settings: SchoolSettings;
@@ -42,41 +42,6 @@ interface MasterDataViewProps {
 }
 
 type MasterSubTab = 'students' | 'subjects';
-
-function parseBulkStudentsText(rawText: string): Array<Omit<Student, 'id'>> {
-  const lines = rawText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  const parsed: Array<Omit<Student, 'id'>> = [];
-  for (const line of lines) {
-    const sep = line.includes(';') ? ';' : line.includes(',') ? ',' : null;
-    if (sep) {
-      const parts = line.split(sep).map((p) => p.trim());
-      if (parts.length >= 2) {
-        const firstIsDigits = /^\d{4,}$/.test(parts[0]);
-        const nisn = firstIsDigits ? parts[0] : /^\d{4,}$/.test(parts[1]) ? parts[1] : '';
-        const name = firstIsDigits ? parts[1] : parts[0];
-        if (name) {
-          parsed.push({
-            nisn: nisn || '-',
-            name,
-            generalFormativeNote: parts[2] ?? '',
-          });
-        }
-        continue;
-      }
-    }
-    if (/^(no|nisn|nama)/i.test(line)) continue;
-    parsed.push({
-      nisn: '-',
-      name: line,
-      generalFormativeNote: '',
-    });
-  }
-  return parsed;
-}
 
 export function MasterDataView({
   settings,
@@ -116,11 +81,6 @@ export function MasterDataView({
   const [newNisn, setNewNisn] = useState('');
   const [newNote, setNewNote] = useState('');
 
-  // Bulk import state
-  const [bulkText, setBulkText] = useState('');
-  const [importNotice, setImportNotice] = useState<string | null>(null);
-
-  const parsedBulk = parseBulkStudentsText(bulkText);
   const selectedSubject =
     subjects.find((s) => s.id === selectedSubjectId) ?? subjects[0];
   const activePreset = GRADE_LEVEL_PRESETS[targetGrade];
@@ -138,14 +98,6 @@ export function MasterDataView({
     setNewName('');
     setNewNisn('');
     setNewNote('');
-  };
-
-  const handleBulkImport = () => {
-    if (parsedBulk.length === 0) return;
-    onImportStudents(parsedBulk);
-    setBulkText('');
-    setImportNotice(`${parsedBulk.length} siswa berhasil ditambahkan ke daftar kelas.`);
-    window.setTimeout(() => setImportNotice(null), 3000);
   };
 
   const handleCreateCustomSubject = (e: React.FormEvent) => {
@@ -275,46 +227,23 @@ export function MasterDataView({
               </div>
             </form>
 
-            {/* Quick CSV / Paste Import */}
+            {/* Quick CSV / Template Import */}
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Impor Cepat Daftar Nama / CSV
+                  Impor Cepat Daftar Siswa (Templat & CSV)
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Tempel satu nama per baris, atau format <span className="font-mono-tabular">NISN, Nama Siswa</span> dari Excel/CSV.
+                  Unduh templat CSV untuk diisi di Excel, unggah file langsung, atau tempel daftar siswa.
                 </p>
               </div>
 
-              <textarea
-                rows={4}
-                value={bulkText}
-                onChange={(e) => setBulkText(e.target.value)}
-                placeholder={'0145821911, Arif Rahman Hakim\n0145821912, Zahra Aulia Putri\nBudi Santoso'}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50/40 px-3 py-2 font-mono-tabular text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:outline-none"
+              <StudentImportPanel
+                classPhase={settings.classPhase}
+                existingStudents={students}
+                onImportStudents={onImportStudents}
+                submitLabel="Impor ke Daftar Siswa"
               />
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-slate-500">
-                  {parsedBulk.length > 0
-                    ? `${parsedBulk.length} siswa siap diimpor`
-                    : 'Belum ada baris siap impor'}
-                </span>
-
-                <button
-                  type="button"
-                  disabled={parsedBulk.length === 0}
-                  onClick={handleBulkImport}
-                  className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
-                >
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Impor ke Daftar Siswa</span>
-                </button>
-              </div>
-
-              {importNotice && (
-                <div className="text-xs font-medium text-emerald-700">{importNotice}</div>
-              )}
             </div>
           </div>
 

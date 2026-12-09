@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { FileText, Scale, UserPlus } from 'lucide-react';
 import { ClassSwitcherDropdown } from './components/ClassSwitcherDropdown';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -23,10 +24,13 @@ import {
   GRADE_LEVEL_PRESETS,
   type ExtraSubjectTemplate,
 } from './data/gradePresets';
+import { auth, logOut, signInWithGoogle } from './lib/firebase';
 import {
   assessmentRepository,
   downloadJsonBackup,
+  loadWorkspaceFromCloud,
   parseJsonBackup,
+  saveWorkspaceToCloud,
 } from './services/storage';
 import type {
   AppState,
@@ -160,11 +164,76 @@ export default function App() {
     withSampleScores: boolean;
   } | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const cloudHydratedUidRef = useRef<string | null>(null);
+  const skipNextCloudSaveRef = useRef(false);
 
   // Auto-save to localStorage whenever state updates
   useEffect(() => {
     assessmentRepository.save(state);
   }, [state]);
+
+  // Listen to teacher sign-in and hydrate workspace from PostgreSQL
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setAuthUser(user);
+      if (!user) {
+        cloudHydratedUidRef.current = null;
+        return;
+      }
+      if (cloudHydratedUidRef.current === user.uid) {
+        return;
+      }
+
+      setAuthBusy(true);
+      setCloudNotice(null);
+      try {
+        const res = await loadWorkspaceFromCloud();
+        if (res.exists && res.state) {
+          skipNextCloudSaveRef.current = true;
+          cloudHydratedUidRef.current = user.uid;
+          setState(res.state);
+        } else {
+          await saveWorkspaceToCloud(stateRef.current);
+          cloudHydratedUidRef.current = user.uid;
+        }
+      } catch {
+        setCloudNotice(
+          'Tidak dapat memuat data akun saat ini. Data tetap tersimpan sementara di peramban.'
+        );
+      } finally {
+        setAuthBusy(false);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Debounced auto-sync to PostgreSQL when signed in
+  useEffect(() => {
+    if (!authUser || cloudHydratedUidRef.current !== authUser.uid) {
+      return;
+    }
+    if (skipNextCloudSaveRef.current) {
+      skipNextCloudSaveRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void saveWorkspaceToCloud(state).catch(() => {
+        setCloudNotice(
+          'Gagal menyinkronkan perubahan terbaru. Klik tombol Simpan untuk mencoba ulang.'
+        );
+      });
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [state, authUser]);
 
   // Keep activeSubjectId valid if subjects change
   useEffect(() => {
@@ -179,13 +248,41 @@ export default function App() {
   const activeClassMarkdownNotes =
     state.classes[state.settings.gradeLevel]?.markdownNotes ?? '';
 
+  const handleSignIn = async () => {
+    setAuthBusy(true);
+    setCloudNotice(null);
+    try {
+      await signInWithGoogle();
+    } catch {
+      setCloudNotice('Proses masuk akun Google dibatalkan atau belum berhasil.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setCloudNotice(null);
+    cloudHydratedUidRef.current = null;
+    await logOut();
+  };
+
   const handleManualSave = () => {
     const savedAt = new Date().toISOString();
-    setState((prev) => {
-      const next = syncActiveClassSlice({ ...prev, updatedAt: savedAt });
-      assessmentRepository.save(next);
-      return next;
-    });
+    const next = syncActiveClassSlice({ ...stateRef.current, updatedAt: savedAt });
+    setState(next);
+    assessmentRepository.save(next);
+    if (authUser) {
+      setCloudNotice(null);
+      void saveWorkspaceToCloud(next)
+        .then(() => {
+          cloudHydratedUidRef.current = authUser.uid;
+        })
+        .catch(() => {
+          setCloudNotice(
+            'Gagal menyimpan ke akun guru. Data tetap tersimpan di peramban.'
+          );
+        });
+    }
   };
 
   const handleSelectClass = (gradeLevel: GradeLevelKey) => {
@@ -804,7 +901,17 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onOpenPrintExport={() => setPrintModalOpen(true)}
+        userEmail={authUser?.email ?? null}
+        authBusy={authBusy}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
       />
+
+      {cloudNotice && (
+        <div className="no-print border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-800">
+          {cloudNotice}
+        </div>
+      )}
 
       {/* Senior Editorial Workspace Context & Action Bar */}
       <div className="no-print border-b border-slate-200 bg-white">
@@ -960,6 +1067,10 @@ export default function App() {
           <SettingsView
             settings={state.settings}
             state={state}
+            userEmail={authUser?.email ?? null}
+            authBusy={authBusy}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
             onUpdateSettings={handleUpdateSettings}
             onSelectClass={handleSelectClass}
             onRequestApplyGradePreset={(gradeLevel, withSampleScores) =>
