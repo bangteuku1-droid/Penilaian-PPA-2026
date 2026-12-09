@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { FileText, Scale, UserPlus } from 'lucide-react';
+import { ExternalLink, FileText, Scale, UserPlus, X } from 'lucide-react';
 import { ClassSwitcherDropdown } from './components/ClassSwitcherDropdown';
 import { ConfirmModal } from './components/ConfirmModal';
 import { CrossSubjectRecapView } from './components/CrossSubjectRecapView';
@@ -24,7 +24,15 @@ import {
   GRADE_LEVEL_PRESETS,
   type ExtraSubjectTemplate,
 } from './data/gradePresets';
-import { auth, logOut, signInWithGoogle } from './lib/firebase';
+import {
+  auth,
+  describeFirebaseAuthError,
+  isEmbeddedInIframe,
+  logOut,
+  resolveGoogleRedirectResult,
+  signInWithGoogle,
+  signInWithGoogleRedirect,
+} from './lib/firebase';
 import {
   assessmentRepository,
   downloadJsonBackup,
@@ -166,7 +174,11 @@ export default function App() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
-  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const [cloudNotice, setCloudNotice] = useState<{
+    text: string;
+    canOfferNewTab?: boolean;
+    canOfferRedirect?: boolean;
+  } | null>(null);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -178,8 +190,17 @@ export default function App() {
     assessmentRepository.save(state);
   }, [state]);
 
-  // Listen to teacher sign-in and hydrate workspace from PostgreSQL
+  // Resolve redirect sign-in result if returning from redirect flow, and listen for auth changes
   useEffect(() => {
+    void resolveGoogleRedirectResult().catch((err: unknown) => {
+      const details = describeFirebaseAuthError(err);
+      setCloudNotice({
+        text: details.message,
+        canOfferNewTab: details.canOfferNewTab,
+        canOfferRedirect: details.canOfferRedirect,
+      });
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
       if (!user) {
@@ -203,9 +224,9 @@ export default function App() {
           cloudHydratedUidRef.current = user.uid;
         }
       } catch {
-        setCloudNotice(
-          'Tidak dapat memuat data akun saat ini. Data tetap tersimpan sementara di peramban.'
-        );
+        setCloudNotice({
+          text: 'Tidak dapat memuat data akun saat ini. Data tetap tersimpan sementara di peramban.',
+        });
       } finally {
         setAuthBusy(false);
       }
@@ -226,9 +247,9 @@ export default function App() {
 
     const timer = window.setTimeout(() => {
       void saveWorkspaceToCloud(state).catch(() => {
-        setCloudNotice(
-          'Gagal menyinkronkan perubahan terbaru. Klik tombol Simpan untuk mencoba ulang.'
-        );
+        setCloudNotice({
+          text: 'Gagal menyinkronkan perubahan terbaru. Klik tombol Simpan untuk mencoba ulang.',
+        });
       });
     }, 900);
 
@@ -248,13 +269,51 @@ export default function App() {
   const activeClassMarkdownNotes =
     state.classes[state.settings.gradeLevel]?.markdownNotes ?? '';
 
+  const handleSignInRedirect = async () => {
+    setAuthBusy(true);
+    setCloudNotice(null);
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err: unknown) {
+      console.error('Google redirect sign-in error:', err);
+      const details = describeFirebaseAuthError(err);
+      setCloudNotice({
+        text: details.message,
+        canOfferNewTab: details.canOfferNewTab,
+        canOfferRedirect: false,
+      });
+      setAuthBusy(false);
+    }
+  };
+
   const handleSignIn = async () => {
+    if (authBusy) return;
     setAuthBusy(true);
     setCloudNotice(null);
     try {
       await signInWithGoogle();
-    } catch {
-      setCloudNotice('Proses masuk akun Google dibatalkan atau belum berhasil.');
+    } catch (err: unknown) {
+      console.error('Google sign-in error:', err);
+      const details = describeFirebaseAuthError(err);
+      if (details.code === 'auth/popup-blocked' && !isEmbeddedInIframe()) {
+        try {
+          await signInWithGoogleRedirect();
+          return;
+        } catch (redirectErr: unknown) {
+          const redirectDetails = describeFirebaseAuthError(redirectErr);
+          setCloudNotice({
+            text: redirectDetails.message,
+            canOfferNewTab: redirectDetails.canOfferNewTab,
+            canOfferRedirect: false,
+          });
+          return;
+        }
+      }
+      setCloudNotice({
+        text: details.message,
+        canOfferNewTab: details.canOfferNewTab,
+        canOfferRedirect: details.canOfferRedirect,
+      });
     } finally {
       setAuthBusy(false);
     }
@@ -278,9 +337,9 @@ export default function App() {
           cloudHydratedUidRef.current = authUser.uid;
         })
         .catch(() => {
-          setCloudNotice(
-            'Gagal menyimpan ke akun guru. Data tetap tersimpan di peramban.'
-          );
+          setCloudNotice({
+            text: 'Gagal menyimpan ke akun guru. Data tetap tersimpan di peramban.',
+          });
         });
     }
   };
@@ -908,8 +967,39 @@ export default function App() {
       />
 
       {cloudNotice && (
-        <div className="no-print border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-800">
-          {cloudNotice}
+        <div className="no-print border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900">
+          <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-center gap-x-3 gap-y-2 text-center">
+            <span>{cloudNotice.text}</span>
+            {cloudNotice.canOfferNewTab && typeof window !== 'undefined' && (
+              <a
+                href={window.location.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 transition-colors"
+              >
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                <span>Buka di Tab Baru</span>
+              </a>
+            )}
+            {cloudNotice.canOfferRedirect && (
+              <button
+                type="button"
+                onClick={handleSignInRedirect}
+                disabled={authBusy}
+                className="cursor-pointer inline-flex items-center rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 transition-colors"
+              >
+                Coba Login Pengalihan
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCloudNotice(null)}
+              aria-label="Tutup pemberitahuan"
+              className="cursor-pointer inline-flex items-center rounded p-1 text-amber-700 hover:bg-amber-100"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
 
